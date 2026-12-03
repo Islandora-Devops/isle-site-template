@@ -43,3 +43,15 @@ echo "copying accounts from $SRC_HOST/$SRC_DB into $DST_HOST/$DST_DB:$existing"
 } | mysql -h "$DST_HOST" -P "$DST_PORT" -uroot -p"$ROOT_PW" "$DST_DB"
 
 mysql -h "$DST_HOST" -P "$DST_PORT" -uroot -p"$ROOT_PW" -N "$DST_DB" -e "SELECT CONCAT('  accounts now: ', COUNT(*), ' (uid 1 = ', (SELECT name FROM users_field_data WHERE uid = 1), ')') FROM users_field_data WHERE uid > 0"
+
+# Groups owned by the production accounts dropped above break /admin/group: group 3.x's
+# GroupListBuilder::buildRow() calls getOwner()->label() without a NULL check. Hand
+# them (and their revisions) to uid 1. The owner shown differs from production.
+if mysql -h "$DST_HOST" -P "$DST_PORT" -uroot -p"$ROOT_PW" -N "$DST_DB" -e "SHOW TABLES LIKE 'groups_field_data'" 2>/dev/null | grep -qx groups_field_data; then
+  mysql -h "$DST_HOST" -P "$DST_PORT" -uroot -p"$ROOT_PW" -N "$DST_DB" -e "
+    UPDATE groups_field_data g LEFT JOIN users u ON u.uid = g.uid SET g.uid = 1 WHERE u.uid IS NULL;
+    SELECT CONCAT('  groups reassigned to uid 1 (owner account not in this replica): ', ROW_COUNT());
+    UPDATE groups_field_revision r LEFT JOIN users u ON u.uid = r.uid SET r.uid = 1 WHERE u.uid IS NULL;
+    UPDATE groups_revision r LEFT JOIN users u ON u.uid = r.revision_user SET r.revision_user = 1
+      WHERE r.revision_user IS NOT NULL AND u.uid IS NULL;"
+fi

@@ -82,6 +82,11 @@ services:
         condition: service_healthy
       fits:
         condition: service_started
+    # Optional per-site overrides of the image's PHP_*/NGINX_* settings (e.g. PHP_UPLOAD_MAX_FILESIZE),
+    # git-ignored with the rest of the site folder. Values under environment: below take precedence.
+    env_file:
+      - path: ./lite/sites/__SITE__/drupal.env
+        required: false
     environment:
       DEVELOPMENT_ENVIRONMENT: ${DEVELOPMENT_ENVIRONMENT:-false}
       DB_MYSQL_HOST: db-__SITE__
