@@ -14,7 +14,7 @@ ifeq ($(shell command -v timeout 2>/dev/null),)
 export PATH := $(CURDIR)/lite/bin:$(PATH)
 endif
 
-.PHONY: lite-init lite-site lite-certs lite-composer-update lite-lock-sync lite-up lite-ping lite-cantaloupe lite-hydrate lite-drush lite-shell lite-login lite-status lite-upstream-check lite-upstream-pull
+.PHONY: lite-init lite-site lite-site-update lite-certs lite-composer-update lite-up lite-ping lite-cantaloupe lite-hydrate lite-drush lite-shell lite-login lite-status lite-upstream-check lite-upstream-pull
 
 lite-init: ## Lite: create .env + override symlink, fetch the site, then upstream init (secrets, certs, build)
 	if [ ! -f .env ]; then cp lite/env.sample .env; echo "Created .env from lite/env.sample"; fi
@@ -23,15 +23,13 @@ lite-init: ## Lite: create .env + override symlink, fetch the site, then upstrea
 	$(MAKE) init
 	$(MAKE) lite-certs
 
-lite-site: ## Lite: clone islandora-lite-site into the build context (if missing) and copy the complete composer.lock over it
-	if [ ! -d "$(LITE_SITE_DIR)/.git" ]; then \
-		echo "Cloning $(LITE_SITE_REPO) ($(LITE_SITE_BRANCH)) into $(LITE_SITE_DIR)"; \
-		git clone --branch "$(LITE_SITE_BRANCH)" "$(LITE_SITE_REPO)" "$(LITE_SITE_DIR)"; \
-	else \
-		echo "Site already present at $(LITE_SITE_DIR) ($$(git -C $(LITE_SITE_DIR) rev-parse --short HEAD))"; \
-	fi
-	cp lite/site/composer.lock "$(LITE_SITE_DIR)/"
-	echo "Applied lite/site overlay (composer.lock: the committed drupal-11 lock lacks the composer_site.json packages)"
+# The site is built at the commit pinned in lite/site.ref (composer files, lock, patches and
+# config travel together in that commit). LITE_SITE_REF=<commit> overrides the pin for one run.
+LITE_SITE_PIN = LITE_SITE_DIR="$(LITE_SITE_DIR)" LITE_SITE_REPO="$(LITE_SITE_REPO)" LITE_SITE_BRANCH="$(LITE_SITE_BRANCH)" \
+	LITE_SITE_REF="$(LITE_SITE_REF)" LITE_IMAGE="$(LITE_IMAGE)" TO="$(TO)" lite/bin/lite-site-pin
+
+lite-site: ## Lite: clone islandora-lite-site into the build context (if missing) and check out the commit pinned in lite/site.ref
+	$(LITE_SITE_PIN) checkout
 
 lite-certs: ## Lite: (re)issue certs/cert.pem with this host's mkcert CA so browsers trust https (upstream init signs it with a throwaway CA)
 	lite/bin/lite-certs
@@ -56,23 +54,25 @@ lite-cantaloupe: ## Lite: translate lite/cantaloupe/conf (production's Cantaloup
 
 # Composer for the Lite site tree runs in a throwaway container of the Lite image, never in the
 # running site and never on the host: the image has vendor/ (so the merge plugin loads
-# composer_site.json) and ext-imagick, and GitHub's API is switched off (unauthenticated calls
-# are refused once the rate limit is used up).
+# composer_site.json and the lock gets those packages) and ext-imagick, and GitHub's API is
+# switched off (unauthenticated calls are refused once the rate limit is used up). The composer
+# files and the lock are read from, and the lock written back to, the site clone.
 lite_env = $(shell grep -E '^$(1)=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"')
 LITE_IMAGE = $(call lite_env,REPOSITORY)/$(call lite_env,COMPOSE_PROJECT_NAME):$(call lite_env,TAG)
-LITE_COMPOSER = docker run --rm --entrypoint bash -e COMPOSER_ALLOW_SUPERUSER=1 -v "$(CURDIR)/lite/site:/out" \
-	$(LITE_IMAGE) -c 'set -e; cd /var/www/drupal; \
+LITE_COMPOSER = docker run --rm --entrypoint bash -e COMPOSER_ALLOW_SUPERUSER=1 \
+	-v "$(CURDIR)/$(LITE_SITE_DIR):/src" $(LITE_IMAGE) -c 'set -e; cd /var/www/drupal; \
+	cp /src/composer.json /src/composer_site.json /src/composer.lock .; rm -rf assets; cp -a /src/assets assets; \
 	composer config -g use-github-api false; composer config -g github-protocols https; git config --global --add safe.directory "*"; $(1)'
 
-lite-composer-update: ## Lite: update packages in lite/site/composer.lock, e.g. make lite-composer-update PKG="digitalutsc/advanced_search_tips"
+lite-composer-update: ## Lite: update packages in the site clone's composer.lock, e.g. make lite-composer-update PKG="digitalutsc/advanced_search_tips"
 	test -n "$(PKG)" || { echo 'PKG is required, e.g. make lite-composer-update PKG="digitalutsc/advanced_search_tips"' >&2; exit 1; }
-	$(call LITE_COMPOSER,cp /out/composer.lock composer.lock; composer update $(PKG) --no-install --no-scripts --no-interaction; cp composer.lock /out/composer.lock)
-	git diff --stat -- lite/site/composer.lock
-	echo "Next: make lite-site && docker compose build && docker compose up -d --wait, then drush cr on every site (see README.lite.md, 'Updating site packages')"
+	test "$$(git -C $(LITE_SITE_DIR) symbolic-ref -q --short HEAD)" = "$(LITE_SITE_BRANCH)" || { echo "Check out $(LITE_SITE_BRANCH) in $(LITE_SITE_DIR) first (git -C $(LITE_SITE_DIR) switch $(LITE_SITE_BRANCH)), so the new lock can be committed there" >&2; exit 1; }
+	$(call LITE_COMPOSER,composer update $(PKG) --no-install --no-scripts --no-interaction; cp composer.lock /src/composer.lock)
+	git -C $(LITE_SITE_DIR) diff --stat -- composer.lock
+	echo "Next: commit and push composer.lock in $(LITE_SITE_DIR), then make lite-site-update (see README.lite.md, 'Updating site packages')"
 
-lite-lock-sync: ## Lite: copy the composer.lock actually installed in the built Lite image to lite/site/composer.lock
-	docker run --rm --entrypoint cat $(LITE_IMAGE) /var/www/drupal/composer.lock > lite/site/composer.lock
-	git diff --stat -- lite/site/composer.lock
+lite-site-update: ## Lite: move the pin in lite/site.ref to origin/drupal-11 (or TO=<commit>) after checking its composer.lock; prints the rebuild steps
+	$(LITE_SITE_PIN) update
 
 lite-hydrate: ## Lite: re-point Solr/Blazegraph/IIIF/ffmpeg config at this stack (re-runnable)
 	$(LITE_EXEC) 'lite-hydrate.sh'

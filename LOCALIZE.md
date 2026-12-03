@@ -57,7 +57,7 @@ isle-site-lite/
     ├── bin/timeout                 GNU timeout shim for macOS (upstream scripts need it)
     ├── env.sample                  .env defaults
     ├── drupal/                     Lite image build context (settings.lite.php, Lite install, lite-hydrate.sh)
-    ├── site/composer.lock          complete 320-package lock copied over the Lite site clone
+    ├── site.ref                    islandora-lite-site commit the Lite image is built from
     ├── site-image/                 generic production-site image
     │   ├── Dockerfile              FROM lite; config/sync, themes (web/themes/<name>), site-files, scripts
     │   └── rootfs/
