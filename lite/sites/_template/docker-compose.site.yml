@@ -82,6 +82,11 @@ services:
         condition: service_healthy
       fits:
         condition: service_started
+    # Optional per-site overrides of the image's PHP_*/NGINX_* settings (e.g. PHP_UPLOAD_MAX_FILESIZE),
+    # git-ignored with the rest of the site folder. Values under environment: below take precedence.
+    env_file:
+      - path: ./lite/sites/__SITE__/drupal.env
+        required: false
     environment:
       DEVELOPMENT_ENVIRONMENT: ${DEVELOPMENT_ENVIRONMENT:-false}
       DB_MYSQL_HOST: db-__SITE__
@@ -149,6 +154,9 @@ services:
       - drupal-__SITE__-private:/var/www/drupal/private
       # Solr core config is generated here by search_api_solr and read by the solr service.
       - solr-core-__CORE__:/opt/solr/server/solr/__CORE__:z,rw
+      # SITE_DEV_MOUNTS=true in site.env: read-only bind mounts of the themes and custom
+      # code from the host for live editing (rendered below; nothing when false).
+      #__DEV_MOUNTS__
     networks:
       default:
 

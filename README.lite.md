@@ -36,8 +36,16 @@ Site: http://islandora.io (admin password: `cat secrets/DRUPAL_DEFAULT_ACCOUNT_P
 Dev-mode URLs: http://solr.islandora.io, http://blazegraph.islandora.io/bigdata/,
 http://islandora.io/cantaloupe/iiif/2/, http://traefik.islandora.io.
 
-HTTPS: `make traefik-https-mkcert && make down-traefik up && make lite-hydrate`
-(and `make site-finalize SITE=<site>` for each replica).
+HTTPS: `make traefik-https-mkcert && make lite-certs && docker compose up -d --force-recreate`, then
+`make lite-hydrate` (and `make site-finalize SITE=<site>` for each replica).
+
+Certificates: upstream `make init` (run by every `make lite-init`/`lite-up`) signs `certs/cert.pem`
+with a CA that mkcert creates inside a throwaway container, which nothing on the host trusts.
+`make lite-init` therefore ends with `make lite-certs` (`lite/bin/lite-certs`), which re-issues the
+certificate with the host's own mkcert CA (`brew install mkcert nss`; it runs `mkcert -install` if needed)
+and copies that CA to `certs/rootCA.pem` for the containers. It also deletes any copy of the host CA's
+private key from `certs/`. Run `make lite-certs` yourself after a plain upstream `make init` or
+`make traefik-https-mkcert`. If it reports that `rootCA.pem` changed, recreate the containers.
 
 ## Everyday
 
@@ -56,6 +64,49 @@ The Lite site tree lives at `lite/drupal/rootfs/var/www/drupal` (a clone of
 `digitalutsc/islandora-lite-site`, branch `drupal-11`, git-ignored here). It is baked
 into the image: after changing it, `make build && make up`. Replica images are built
 `FROM` that image, so rebuild them too (`make site-build SITE=<site>`).
+
+## Updating site packages (composer)
+
+Every site, the Lite site and all replicas, runs the same composer set from the Lite image.
+`composer.json` and `composer_site.json` come from the `islandora-lite-site` clone, and the lock is
+`lite/site/composer.lock` (committed here; `make lite-site` copies it into the clone). Replicas
+never have composer packages of their own, so a module update means one lock change and a
+rebuild of every image.
+
+To update one or more packages, e.g. after tagging a new release of a DSU module:
+
+```bash
+make lite-composer-update PKG="digitalutsc/advanced_search_tips"   # 1. update the lock (lite/site/composer.lock)
+make lite-site                                                     # 2. copy the lock into the build context
+docker compose build                                               # 3. rebuild the Lite image + every enabled replica image
+docker compose up -d --wait                                        # 4. recreate the changed containers (~4 min with 16 sites)
+make lite-drush CMD="updb -y"                                      # 5. run update hooks and rebuild caches, Lite site
+for s in $(docker compose ps --services | sed -n 's/^drupal-//p'); do make site-drush SITE=$s CMD="updb -y"; done   #    ... and every running replica
+make lite-lock-sync                                                # 6. record what the image really installed (see below)
+```
+
+- Run composer only this way, never in a running container or on the host.
+  `lite-composer-update` runs it in a throwaway container of the Lite image: that has
+  `vendor/` (so the merge plugin loads `composer_site.json`) and `ext-imagick`, with
+  GitHub's API off. Unauthenticated API calls fail with `Could not authenticate against
+  github.com` once the rate limit is used up. Changes made inside a running container are
+  lost when it is recreated.
+- Step 5 matters even without update hooks. Library, plugin and route definitions are cached in
+  each site's **database**, which survives the rebuild, so without a cache rebuild a site keeps
+  serving the old JS/CSS libraries. `updb` rebuilds the caches when it finishes; `CMD=cr` does
+  only that.
+- **The build does not install the lock exactly.** On a fresh `vendor/`, the composer
+  merge plugin runs an extra `composer update` for the packages from `composer_site.json`
+  ("Running composer update to apply merge settings"). Each of them moves to the newest
+  release its constraint allows. For example, the 2026-10-16 rebuild for
+  `advanced_search_tips` 1.2.3 also moved `bootstrap_barrio` 5.5.20→5.5.21, `leaflet`
+  10.4.12→10.4.13 and `term_merge` 2.0.0→2.0.1, and added `drupal/contact` 1.0.0
+  (required by `contact_block`; it replaces core's deprecated contact module). Step 6 copies
+  the image's lock back so the committed lock matches what runs. To hold a package back,
+  tighten its constraint in `composer_site.json` in `islandora-lite-site`.
+- The base image is `islandora/drupal:${ISLANDORA_TAG}` from `.env`. A rebuild after changing
+  that pin can change the PHP version. Compare it first (`docker run --rm --entrypoint php
+  islandora/drupal:<tag> -v`).
 
 ## Updating from upstream
 

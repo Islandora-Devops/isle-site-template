@@ -6,8 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Islandora Lite (Drupal 11) on top of the upstream ISLE template. It is the digitalutsc fork of
 `Islandora-Devops/isle-site-template` (`origin` = `digitalutsc/isle-site-template`; main branch `lite`,
-working branch `lite-localized`). The docs call it "isle-site-lite". Compose project `isle-lite`,
-served at `http://islandora.io` (`*.islandora.io` resolves to 127.0.0.1).
+work happens on feature branches merged by PR). The docs call it "isle-site-lite". Compose project
+`isle-lite`, served at `http://islandora.io` and `http://<site>.islandora.io` (`*.islandora.io` resolves to
+127.0.0.1; https is opt-in, see `README.lite.md`).
 
 **Hard rule: upstream files are never edited.** Everything Lite lives in `custom.Makefile`,
 `docker-compose.lite.yml`, `lite/`, `README.lite.md`, `LOCALIZE.md`, `QUICKSTART.md` and this file
@@ -20,8 +21,9 @@ port the change by hand into its `lite/` mirror (`sample.env` → `lite/env.samp
 
 Docs: `README.lite.md` (the stack), `LOCALIZE.md` (replica design, first-start steps, troubleshooting
 table of every failure met so far, history), `QUICKSTART.md` (copy-paste per-site steps),
-`lite/sites/README.md` (operator guide). Read the troubleshooting table in `LOCALIZE.md` §11 before
-debugging a replica.
+`lite/sites/README.md` (operator guide), `lite/MOUNTS.md` (how code reaches `/var/www/drupal`),
+`lite/IMAGES.md` (image chain, how to check which base a site image is on). Read the troubleshooting
+table in `LOCALIZE.md` §11 before debugging a replica.
 
 ## Commands (repo root)
 
@@ -33,13 +35,17 @@ make lite-drush CMD="status"    # drush in the Lite drupal container
 make lite-shell / lite-login / lite-hydrate / lite-status
 make lite-cantaloupe            # lite/cantaloupe/conf (prod Cantaloupe config) -> translate, test, recreate cantaloupe
 make lite-upstream-check        # must print nothing
+make lite-composer-update PKG="vendor/pkg"  # update lite/site/composer.lock in a throwaway container (then rebuild all images)
+make lite-lock-sync             # copy the built image's composer.lock back to lite/site/composer.lock
 make lite-upstream-pull         # merge upstream main, list mirrored files that changed
 
 make sites                                   # replicas with enabled/running state
 make site-add SITE=x && make site-render SITE=x
 make site-check SITE=x                       # read-only validation of manual inputs
 make site-deploy SITE=x                      # site-intake + site-build + site-up
+make site-up SITE=x / site-disable SITE=x    # start (and enable) / stop one site, volumes kept
 make site-drush SITE=x CMD="search-api:index"
+make site-login SITE=x / site-shell / site-db-shell
 make site-finalize SITE=x                    # re-run first-start localization (idempotent)
 make site-solr-conf SITE=x                   # site's solr/conf -> existing core, RELOAD (then reindex)
 make site-reset SITE=x                       # DESTRUCTIVE for that site only
@@ -49,8 +55,8 @@ make site-reset SITE=x                       # DESTRUCTIVE for that site only
 Confirm with the user before running it, `site-reset`, or `docker compose down -v`.
 
 No test suite. CI (`.github/workflows/lint-test.yml`) runs `shellcheck **/*.sh` and hadolint on
-upstream `drupal/Dockerfile`; run `shellcheck` on changed shell scripts (including `lite/bin/lite-site`,
-which has no `.sh` suffix). Verify changes against the running stack (`make lite-drush CMD=cr`,
+upstream `drupal/Dockerfile`. Run `shellcheck` on changed shell scripts, including the suffix-less
+`lite/bin/lite-site` and `lite/bin/lite-certs`, which CI's glob misses. Verify changes against the running stack (`make lite-drush CMD=cr`,
 `make site-finalize`, loading the site).
 
 ## Architecture
@@ -88,6 +94,10 @@ intake output (`stage/`, `db-raw/`, `db/<site>.sql.xz`, `NOTES.md`). Per site, p
   else from the search_api_solr-generated config. An existing core changes only with `make site-solr-conf`.
 - `make site-enable` adds the site's compose file and profile to `COMPOSE_FILE`/`COMPOSE_PROFILES` in
   `.env`, so plain `make up`/`down` include enabled sites.
+- Optional per-site inputs: `solr/conf/` (below), `drupal.env` (`PHP_*`/`NGINX_*` overrides, loaded as an
+  optional `env_file`), and `SITE_DEV_MOUNTS=true` in `site.env`, which makes `site-render` add **read-only**
+  bind mounts of the site's themes and `web/{modules,themes}/custom` over the baked copies (never
+  `config/sync`; see `lite/MOUNTS.md`). Any change to `site.env` or the template needs `make site-render`.
 - Hostname `<site>.islandora.io` is also a network alias on `traefik`; each site routes `/cantaloupe` on
   its own host (same-origin for Mirador). `site-up` recreates `traefik` to pick up new aliases.
 
@@ -118,10 +128,21 @@ test-starts it; `site-up` recreates `cantaloupe` when it changed. `assess.sh` ap
 
 - macOS: upstream scripts need GNU `timeout`; `custom.Makefile` puts `lite/bin/timeout` (perl shim) on
   `PATH` when missing. Use BSD-safe shell: POSIX classes (`[[:space:]]`), not `\s`.
+- Upstream `make init` (run by every `lite-init`/`lite-up`) signs `certs/cert.pem` with a throwaway CA
+  made inside its container; `make lite-certs` (`lite/bin/lite-certs`, run at the end of `lite-init`)
+  re-issues it with the host's mkcert CA so https is trusted. It never keeps the host CA key in `certs/`.
 - MySQL 8's self-signed cert breaks the MariaDB clients in the image: the site image symlinks every
   `mysql*`/`mariadb*` client to `mariadb-skip-ssl-wrapper`.
 - `drush` and `composer` run inside containers (`docker compose exec -T drupal with-contenv bash -lc '...'`),
   never on the host.
 - Replica images are built `FROM` the Lite image: after changing the Lite site or `lite/drupal/`, rebuild
   the replicas too (`make site-build SITE=x` or `site-deploy`).
-- Updating the site tree means rebuilding the image (`make build && make up`). Nothing is bind-mounted.
+- The Lite image build does not install `lite/site/composer.lock` exactly: on a fresh `vendor/` the composer
+  merge plugin re-runs `composer update` for the `composer_site.json` packages, moving each to the newest
+  release its constraint allows. Run `make lite-lock-sync` after a build so the committed lock matches. After a
+  package update, run `drush updb -y` (or `cr`) on every site: library definitions are cached in each database.
+  Full procedure: `README.lite.md`, "Updating site packages".
+- Updating the site tree means rebuilding the image (`make build && make up`). Code is baked into images,
+  not bind-mounted; the only exception is a replica's opt-in `SITE_DEV_MOUNTS` (themes/custom code only).
+- Docker Desktop has about 8 GB and each running replica takes about 1 GB, so keep most sites disabled
+  (`make site-disable`); `make up` starts every enabled one.

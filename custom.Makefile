@@ -14,13 +14,14 @@ ifeq ($(shell command -v timeout 2>/dev/null),)
 export PATH := $(CURDIR)/lite/bin:$(PATH)
 endif
 
-.PHONY: lite-init lite-site lite-up lite-ping lite-cantaloupe lite-hydrate lite-drush lite-shell lite-login lite-status lite-upstream-check lite-upstream-pull
+.PHONY: lite-init lite-site lite-certs lite-composer-update lite-lock-sync lite-up lite-ping lite-cantaloupe lite-hydrate lite-drush lite-shell lite-login lite-status lite-upstream-check lite-upstream-pull
 
 lite-init: ## Lite: create .env + override symlink, fetch the site, then upstream init (secrets, certs, build)
 	if [ ! -f .env ]; then cp lite/env.sample .env; echo "Created .env from lite/env.sample"; fi
 	if [ ! -e docker-compose.override.yml ]; then ln -s docker-compose.lite.yml docker-compose.override.yml; echo "Linked docker-compose.override.yml -> docker-compose.lite.yml"; fi
 	$(MAKE) lite-site
 	$(MAKE) init
+	$(MAKE) lite-certs
 
 lite-site: ## Lite: clone islandora-lite-site into the build context (if missing) and copy the complete composer.lock over it
 	if [ ! -d "$(LITE_SITE_DIR)/.git" ]; then \
@@ -31,6 +32,9 @@ lite-site: ## Lite: clone islandora-lite-site into the build context (if missing
 	fi
 	cp lite/site/composer.lock "$(LITE_SITE_DIR)/"
 	echo "Applied lite/site overlay (composer.lock: the committed drupal-11 lock lacks the composer_site.json packages)"
+
+lite-certs: ## Lite: (re)issue certs/cert.pem with this host's mkcert CA so browsers trust https (upstream init signs it with a throwaway CA)
+	lite/bin/lite-certs
 
 lite-up: lite-init ## Lite: lite-init then upstream up (falls back to lite-ping where upstream ping.sh cannot run)
 	$(MAKE) up || $(MAKE) lite-ping
@@ -49,6 +53,26 @@ lite-cantaloupe: ## Lite: translate lite/cantaloupe/conf (production's Cantaloup
 		echo "No lite/cantaloupe/conf/cantaloupe.properties: cantaloupe uses the image's config"; rm -rf lite/cantaloupe/stage; \
 	fi
 	docker compose up -d --no-deps cantaloupe
+
+# Composer for the Lite site tree runs in a throwaway container of the Lite image, never in the
+# running site and never on the host: the image has vendor/ (so the merge plugin loads
+# composer_site.json) and ext-imagick, and GitHub's API is switched off (unauthenticated calls
+# are refused once the rate limit is used up).
+lite_env = $(shell grep -E '^$(1)=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"')
+LITE_IMAGE = $(call lite_env,REPOSITORY)/$(call lite_env,COMPOSE_PROJECT_NAME):$(call lite_env,TAG)
+LITE_COMPOSER = docker run --rm --entrypoint bash -e COMPOSER_ALLOW_SUPERUSER=1 -v "$(CURDIR)/lite/site:/out" \
+	$(LITE_IMAGE) -c 'set -e; cd /var/www/drupal; \
+	composer config -g use-github-api false; composer config -g github-protocols https; git config --global --add safe.directory "*"; $(1)'
+
+lite-composer-update: ## Lite: update packages in lite/site/composer.lock, e.g. make lite-composer-update PKG="digitalutsc/advanced_search_tips"
+	test -n "$(PKG)" || { echo 'PKG is required, e.g. make lite-composer-update PKG="digitalutsc/advanced_search_tips"' >&2; exit 1; }
+	$(call LITE_COMPOSER,cp /out/composer.lock composer.lock; composer update $(PKG) --no-install --no-scripts --no-interaction; cp composer.lock /out/composer.lock)
+	git diff --stat -- lite/site/composer.lock
+	echo "Next: make lite-site && docker compose build && docker compose up -d --wait, then drush cr on every site (see README.lite.md, 'Updating site packages')"
+
+lite-lock-sync: ## Lite: copy the composer.lock actually installed in the built Lite image to lite/site/composer.lock
+	docker run --rm --entrypoint cat $(LITE_IMAGE) /var/www/drupal/composer.lock > lite/site/composer.lock
+	git diff --stat -- lite/site/composer.lock
 
 lite-hydrate: ## Lite: re-point Solr/Blazegraph/IIIF/ffmpeg config at this stack (re-runnable)
 	$(LITE_EXEC) 'lite-hydrate.sh'
