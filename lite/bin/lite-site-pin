@@ -27,7 +27,7 @@ die()  { echo "${RED}error${RESET} $*" >&2; exit 1; }
 
 DIR="${LITE_SITE_DIR:-lite/drupal/rootfs/var/www/drupal}"
 REPO="${LITE_SITE_REPO:-https://github.com/digitalutsc/islandora-lite-site.git}"
-BRANCH="${LITE_SITE_BRANCH:-drupal-11}"
+BRANCH="${LITE_SITE_BRANCH:-3.x}"
 REF_FILE=lite/site.ref
 REF="${LITE_SITE_REF:-$(tr -d '[:space:]' < "$REF_FILE" 2>/dev/null || true)}"
 [ -n "$REF" ] || die "No pinned commit: $REF_FILE is missing or empty."
@@ -82,7 +82,14 @@ cmd_update() {
 
   info "Fetching origin $BRANCH"
   g fetch -q origin "$BRANCH"
-  old="$(g rev-parse "$REF^{commit}")"
+  have_commit "$REF" || g fetch -q origin "$REF" 2>/dev/null || true
+  if have_commit "$REF"; then
+    old="$(g rev-parse "$REF^{commit}")"
+  else
+    # E.g. a pin to a commit that was never pushed, or one on a branch this clone doesn't have.
+    warn "The current pin $REF ($REF_FILE) is not in this clone or on origin; skipping the comparison with it."
+    old=""
+  fi
   if [ -z "$target" ]; then
     new="$(g rev-parse "origin/$BRANCH")"
   else
@@ -94,12 +101,13 @@ cmd_update() {
     ok "Pin already at $(g log -1 --format='%h %s' "$new")"
     return
   fi
-  g merge-base --is-ancestor "$old" "$new" || warn "$(g rev-parse --short "$new") does not contain the current pin $(g rev-parse --short "$old")."
-
-  info "Commits between the pin and $(g rev-parse --short "$new"):"
-  g log --oneline "$old..$new"
-  echo
-  g diff --stat "$old" "$new" -- composer.json composer_site.json composer.lock assets/patches config
+  if [ -n "$old" ]; then
+    g merge-base --is-ancestor "$old" "$new" || warn "$(g rev-parse --short "$new") does not contain the current pin $(g rev-parse --short "$old")."
+    info "Commits between the pin and $(g rev-parse --short "$new"):"
+    g log --oneline "$old..$new"
+    echo
+    g diff --stat "$old" "$new" -- composer.json composer_site.json composer.lock assets/patches config
+  fi
 
   local TMP; TMP="$(mktemp -d)"
   # shellcheck disable=SC2064
@@ -108,7 +116,7 @@ cmd_update() {
   g archive "$new" composer.json composer_site.json | tar -x -C "$TMP/new"
   g show "$new:composer.lock" > "$TMP/new/composer.lock" 2>/dev/null ||
     die "$(g rev-parse --short "$new") has no composer.lock. Generate it there first (make lite-composer-update) and commit it."
-  g show "$old:composer.lock" > "$TMP/old.lock" 2>/dev/null || echo '{"packages":[]}' > "$TMP/old.lock"
+  { [ -n "$old" ] && g show "$old:composer.lock" > "$TMP/old.lock" 2>/dev/null; } || echo '{"packages":[]}' > "$TMP/old.lock"
 
   cat > "$TMP/check.php" <<'PHP'
 <?php
@@ -161,7 +169,7 @@ Regenerate it in the site repo (make lite-composer-update PKG=\"...\" with that 
   echo "      docker compose build && docker compose up -d --wait"
   echo "      make lite-drush CMD=\"updb -y\""
   echo "      for s in \$(docker compose ps --services | sed -n 's/^drupal-//p'); do make site-drush SITE=\$s CMD=\"updb -y\"; done"
-  if [ -n "$(g diff --name-only "$old" "$new" -- config)" ]; then
+  if [ -n "$old" ] && [ -n "$(g diff --name-only "$old" "$new" -- config)" ]; then
     echo "  - config/ changed. It applies to the Lite dev site only (replicas keep their own config):"
     echo "      make lite-drush CMD=\"config:import -y\""
   fi

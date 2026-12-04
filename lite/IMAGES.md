@@ -12,7 +12,7 @@ them sit on the same Lite image.
 ```
 islandora/drupal:7.0.18                       isle-buildkit base (PHP 8.4.25), digest sha256:a62966380950…
   └─ islandora.io/isle-lite:local             Lite image: lite/drupal/Dockerfile (FROM ${REPOSITORY}/drupal:${TAG})
-       │                                       + islandora-lite-site (drupal-11) + composer install → Drupal 11.4.8
+       │                                       + islandora-lite-site (3.x) + composer install → Drupal 11.4.8
        └─ islandora.io/isle-lite-<site>:local  per-site image: lite/site-image/Dockerfile (FROM lite)
                                                + the site's config/sync, custom code, theme, site-files
 ```

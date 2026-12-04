@@ -2,7 +2,7 @@
 # All targets are prefixed lite- so they never shadow an upstream target.
 
 LITE_SITE_REPO ?= https://github.com/digitalutsc/islandora-lite-site.git
-LITE_SITE_BRANCH ?= drupal-11
+LITE_SITE_BRANCH ?= 3.x
 LITE_SITE_DIR := lite/drupal/rootfs/var/www/drupal
 LITE_OWN_FILES := lite custom.Makefile docker-compose.lite.yml README.lite.md LOCALIZE.md QUICKSTART.md CLAUDE.md
 LITE_EXEC := docker compose exec -T drupal with-contenv bash -lc
@@ -71,7 +71,7 @@ lite-composer-update: ## Lite: update packages in the site clone's composer.lock
 	git -C $(LITE_SITE_DIR) diff --stat -- composer.lock
 	echo "Next: commit and push composer.lock in $(LITE_SITE_DIR), then make lite-site-update (see README.lite.md, 'Updating site packages')"
 
-lite-site-update: ## Lite: move the pin in lite/site.ref to origin/drupal-11 (or TO=<commit>) after checking its composer.lock; prints the rebuild steps
+lite-site-update: ## Lite: move the pin in lite/site.ref to origin/3.x (or TO=<commit>) after checking its composer.lock; prints the rebuild steps
 	$(LITE_SITE_PIN) update
 
 lite-hydrate: ## Lite: re-point Solr/Blazegraph/IIIF/ffmpeg config at this stack (re-runnable)

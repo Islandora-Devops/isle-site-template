@@ -87,7 +87,7 @@ move the pin, and rebuild everything. The full steps and caveats are in `README.
 "Updating site packages":
 
 ```bash
-git -C lite/drupal/rootfs/var/www/drupal switch drupal-11
+git -C lite/drupal/rootfs/var/www/drupal switch 3.x
 make lite-composer-update PKG="digitalutsc/advanced_search_tips"
 git -C lite/drupal/rootfs/var/www/drupal commit -am "Update advanced_search_tips" && git -C lite/drupal/rootfs/var/www/drupal push
 make lite-site-update                      # checks the lock, moves lite/site.ref to the new commit

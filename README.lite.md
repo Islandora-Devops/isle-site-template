@@ -61,7 +61,7 @@ make clean                        # upstream: DESTRUCTIVE, removes volumes (repl
 ```
 
 The Lite site tree lives at `lite/drupal/rootfs/var/www/drupal` (a clone of
-`digitalutsc/islandora-lite-site`, branch `drupal-11`, git-ignored here). It is baked
+`digitalutsc/islandora-lite-site`, branch `3.x`, git-ignored here). It is baked
 into the image: after changing it, `make build && make up`. Replica images are built
 `FROM` that image, so rebuild them too (`make site-build SITE=<site>`).
 
@@ -78,7 +78,7 @@ site repo, one pin change here and a rebuild of every image.
 To update one or more packages, e.g. after tagging a new release of a DSU module:
 
 ```bash
-git -C lite/drupal/rootfs/var/www/drupal switch drupal-11                # 1. work on the site repo's branch
+git -C lite/drupal/rootfs/var/www/drupal switch 3.x                     # 1. work on the site repo's branch
 make lite-composer-update PKG="digitalutsc/advanced_search_tips"        # 2. update composer.lock in the site clone
 git -C lite/drupal/rootfs/var/www/drupal commit -am "Update ..." && git -C lite/drupal/rootfs/var/www/drupal push
 make lite-site-update                                                   # 3. check the new lock, move the pin to it
@@ -92,7 +92,7 @@ git add lite/site.ref && git commit -m "Build islandora-lite-site <commit>"   # 
 When `islandora-lite-site` changes on GitHub by itself (someone else's commit), start at step 3.
 `make lite-site-update` (`lite/bin/lite-site-pin update`):
 
-- fetches `origin/drupal-11` (or takes `TO=<commit>`, e.g. a local commit not pushed yet; it warns,
+- fetches `origin/3.x` (or takes `TO=<commit>`, e.g. a local commit not pushed yet; it warns,
   since other checkouts cannot fetch it until it is pushed);
 - lists the commits since the pin and what they change in the composer files, the lock,
   `assets/patches/` and `config/`;

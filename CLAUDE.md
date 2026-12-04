@@ -35,7 +35,7 @@ make lite-drush CMD="status"    # drush in the Lite drupal container
 make lite-shell / lite-login / lite-hydrate / lite-status
 make lite-cantaloupe            # lite/cantaloupe/conf (prod Cantaloupe config) -> translate, test, recreate cantaloupe
 make lite-upstream-check        # must print nothing
-make lite-site-update           # move the pin lite/site.ref to origin/drupal-11 (or TO=<commit>) after checking its lock
+make lite-site-update           # move the pin lite/site.ref to origin/3.x (or TO=<commit>) after checking its lock
 make lite-composer-update PKG="vendor/pkg"  # update composer.lock in the site clone (throwaway container); commit it in the site repo
 make lite-upstream-pull         # merge upstream main, list mirrored files that changed
 
@@ -70,7 +70,7 @@ blazegraph, cantaloupe, fits (called directly by `media_fits`), traefik.
 **Lite image (`lite/drupal/`).** `FROM ${REPOSITORY}/drupal:${ISLANDORA_TAG}` (pinned in `.env`; a
 major isle-buildkit bump can change the PHP version, so detect it, never hardcode). Bakes the site tree
 from `lite/drupal/rootfs/var/www/drupal`, a git-ignored clone of `digitalutsc/islandora-lite-site`
-(branch `drupal-11`) made by `make lite-site`, checked out at the commit pinned in `lite/site.ref`
+(branch `3.x`; `drupal-11` until it was merged into `3.x` on 2026-12-04) made by `make lite-site`, checked out at the commit pinned in `lite/site.ref`
 (`lite/bin/lite-site-pin`). That commit's `composer.lock` is installed exactly: `composer install` runs at
 build time with the merge plugin switched off (it would re-resolve the `composer_site.json` packages),
 `use-github-api false` and `safe.directory '*'`. `settings.php`
