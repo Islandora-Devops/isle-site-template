@@ -5,5 +5,5 @@ on:
     - cron: '38 10 * * *'
 jobs:
   stale:
-    uses: Islandora-Devops/.github/.github/workflows/stale.yaml@3626464d449daffadaf7ee69ca661b3fb5ad7c59 # main
+    uses: Islandora-Devops/.github/.github/workflows/stale.yaml@6636c7dfcb204b538c162be6a94232332d1033ec # main
     secrets: inherit
