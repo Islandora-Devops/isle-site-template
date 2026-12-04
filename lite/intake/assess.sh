@@ -10,7 +10,7 @@ site="${1:?}"; code="${2:?}"; stage="${3:?}"; dump="${4:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 sync="$stage/config/sync"
-lock="lite/site/composer.lock"
+lock="lite/drupal/rootfs/var/www/drupal/composer.lock"
 
 h() { echo; echo "### $*"; echo; }
 

@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+#
+# The Lite image builds islandora-lite-site at the commit pinned in lite/site.ref. That commit
+# carries composer.json, composer_site.json, composer.lock, assets/patches and config/ together,
+# so a given commit of this repo always builds the same site.
+#
+#   lite-site-pin checkout   (make lite-site)  clone the site repo if missing and check out the
+#                                              pinned commit; refuses over uncommitted changes.
+#   lite-site-pin update     (make lite-site-update)  move the pin to origin/<branch> (or TO=<commit>):
+#                                              lists the new commits and what they change, checks that
+#                                              the new commit's composer.lock matches its composer
+#                                              files, lists package changes, then writes lite/site.ref
+#                                              and checks the commit out. Rebuilding is left to you.
+#
+# Env (set by make): LITE_SITE_DIR, LITE_SITE_REPO, LITE_SITE_BRANCH, LITE_SITE_REF (overrides
+# lite/site.ref), LITE_IMAGE (update only: a container with composer), TO (update only).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+RED=$'\033[31m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; BLUE=$'\033[34m'; RESET=$'\033[0m'
+info() { echo "${BLUE}==>${RESET} $*"; }
+ok()   { echo "${GREEN}ok${RESET}  $*"; }
+warn() { echo "${YELLOW}warn${RESET} $*" >&2; }
+die()  { echo "${RED}error${RESET} $*" >&2; exit 1; }
+
+DIR="${LITE_SITE_DIR:-lite/drupal/rootfs/var/www/drupal}"
+REPO="${LITE_SITE_REPO:-https://github.com/digitalutsc/islandora-lite-site.git}"
+BRANCH="${LITE_SITE_BRANCH:-3.x}"
+REF_FILE=lite/site.ref
+REF="${LITE_SITE_REF:-$(tr -d '[:space:]' < "$REF_FILE" 2>/dev/null || true)}"
+[ -n "$REF" ] || die "No pinned commit: $REF_FILE is missing or empty."
+
+g() { git -C "$DIR" "$@"; }
+
+require_clean() {
+  local dirty
+  dirty="$(g status --porcelain --untracked-files=no)"
+  [ -z "$dirty" ] || die "Uncommitted changes in $DIR; commit or stash them first:
+$dirty"
+}
+
+# Check out commit $1: fast-forward the branch when it is checked out and behind, else detach.
+checkout_commit() {
+  local sha="$1" branch
+  branch="$(g symbolic-ref -q --short HEAD || true)"
+  if [ "$branch" = "$BRANCH" ] && g merge-base --is-ancestor HEAD "$sha"; then
+    g merge -q --ff-only "$sha"
+  elif [ "$branch" = "$BRANCH" ] && [ "$(g rev-parse "$BRANCH")" = "$sha" ]; then
+    :
+  else
+    g checkout -q --detach "$sha"
+  fi
+}
+
+have_commit() { g cat-file -e "$1^{commit}" 2>/dev/null; }
+
+cmd_checkout() {
+  if [ ! -d "$DIR/.git" ]; then
+    info "Cloning $REPO ($BRANCH) into $DIR"
+    git clone -q --branch "$BRANCH" "$REPO" "$DIR"
+  fi
+  have_commit "$REF" || g fetch -q origin "$BRANCH" || true
+  have_commit "$REF" || g fetch -q origin "$REF" || true
+  have_commit "$REF" || die "Pinned commit $REF ($REF_FILE) is not in $REPO; was it pushed?"
+  local sha; sha="$(g rev-parse "$REF^{commit}")"
+  if [ "$(g rev-parse HEAD)" = "$sha" ]; then
+    ok "Site at the pinned commit $(g log -1 --format='%h %s' "$sha")"
+    return
+  fi
+  require_clean
+  checkout_commit "$sha"
+  ok "Checked out the pinned commit $(g log -1 --format='%h %s' "$sha")"
+}
+
+cmd_update() {
+  [ -d "$DIR/.git" ] || die "No site clone at $DIR: run make lite-site first."
+  local image="${LITE_IMAGE:-}" target="${TO:-}" old new
+  case "$image" in */*:*) ;; *) die "LITE_IMAGE is not set (run this through make lite-site-update)." ;; esac
+  docker image inspect "$image" >/dev/null 2>&1 || die "Image $image not found: build it first (make build)."
+
+  info "Fetching origin $BRANCH"
+  g fetch -q origin "$BRANCH"
+  have_commit "$REF" || g fetch -q origin "$REF" 2>/dev/null || true
+  if have_commit "$REF"; then
+    old="$(g rev-parse "$REF^{commit}")"
+  else
+    # E.g. a pin to a commit that was never pushed, or one on a branch this clone doesn't have.
+    warn "The current pin $REF ($REF_FILE) is not in this clone or on origin; skipping the comparison with it."
+    old=""
+  fi
+  if [ -z "$target" ]; then
+    new="$(g rev-parse "origin/$BRANCH")"
+  else
+    new="$(g rev-parse "$target^{commit}")" || die "Unknown commit: $target"
+    g merge-base --is-ancestor "$new" "origin/$BRANCH" ||
+      warn "$(g rev-parse --short "$new") is not on origin/$BRANCH yet: push it before committing $REF_FILE, or other checkouts cannot fetch it."
+  fi
+  if [ "$old" = "$new" ]; then
+    ok "Pin already at $(g log -1 --format='%h %s' "$new")"
+    return
+  fi
+  if [ -n "$old" ]; then
+    g merge-base --is-ancestor "$old" "$new" || warn "$(g rev-parse --short "$new") does not contain the current pin $(g rev-parse --short "$old")."
+    info "Commits between the pin and $(g rev-parse --short "$new"):"
+    g log --oneline "$old..$new"
+    echo
+    g diff --stat "$old" "$new" -- composer.json composer_site.json composer.lock assets/patches config
+  fi
+
+  local TMP; TMP="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '${TMP:?}'" EXIT
+  mkdir -p "$TMP/new"
+  g archive "$new" composer.json composer_site.json | tar -x -C "$TMP/new"
+  g show "$new:composer.lock" > "$TMP/new/composer.lock" 2>/dev/null ||
+    die "$(g rev-parse --short "$new") has no composer.lock. Generate it there first (make lite-composer-update) and commit it."
+  { [ -n "$old" ] && g show "$old:composer.lock" > "$TMP/old.lock" 2>/dev/null; } || echo '{"packages":[]}' > "$TMP/old.lock"
+
+  cat > "$TMP/check.php" <<'PHP'
+<?php
+// Required packages missing from the lock, then the package changes old -> new.
+$lock = json_decode(file_get_contents('/work/new/composer.lock'), TRUE, 512, JSON_THROW_ON_ERROR);
+$v = function (array $d): array {
+  $r = [];
+  foreach (array_merge($d['packages'] ?? [], $d['packages-dev'] ?? []) as $p) { $r[$p['name']] = $p['version']; }
+  return $r;
+};
+$have = [];
+foreach (array_merge($lock['packages'] ?? [], $lock['packages-dev'] ?? []) as $p) {
+  $have[strtolower($p['name'])] = TRUE;
+  foreach (array_keys(($p['replace'] ?? []) + ($p['provide'] ?? [])) as $alias) { $have[strtolower($alias)] = TRUE; }
+}
+foreach (['composer.json', 'composer_site.json'] as $f) {
+  $j = json_decode(file_get_contents("/work/new/$f"), TRUE, 512, JSON_THROW_ON_ERROR);
+  foreach (array_keys($j['require'] ?? []) as $name) {
+    if (str_contains($name, '/') && !isset($have[strtolower($name)])) { echo "MISSING $name ($f)\n"; }
+  }
+}
+[$a, $b] = [$v(json_decode(file_get_contents('/work/old.lock'), TRUE)), $v($lock)];
+foreach (array_diff_key($a, $b) as $n => $ver) { echo "REMOVED $n $ver\n"; }
+foreach (array_diff_key($b, $a) as $n => $ver) { echo "ADDED   $n $ver\n"; }
+foreach (array_intersect_key($a, $b) as $n => $ver) { if ($b[$n] !== $ver) { echo "CHANGED $n $ver -> {$b[$n]}\n"; } }
+PHP
+
+  info "Checking composer.lock at $(g rev-parse --short "$new") against its composer files"
+  docker run --rm --entrypoint sh -e COMPOSER_ALLOW_SUPERUSER=1 -v "$TMP:/work" "$image" -c '
+    cd /work/new && composer validate --no-check-all --no-check-publish --no-plugins 2>&1 | grep -q "not up to date" && echo STALE
+    php /work/check.php' > "$TMP/out.txt" || die "The check container failed."
+  if grep -qE '^(STALE|MISSING)' "$TMP/out.txt"; then
+    grep -E '^MISSING' "$TMP/out.txt" || true
+    die "composer.lock at $(g rev-parse --short "$new") does not match its composer files$(grep -q '^STALE' "$TMP/out.txt" && echo ' (content-hash out of date)').
+Regenerate it in the site repo (make lite-composer-update PKG=\"...\" with that commit checked out), commit and push it, then run this again. The pin was not changed."
+  fi
+  grep -E '^(REMOVED|ADDED|CHANGED)' "$TMP/out.txt" || echo "(no package changes)"
+
+  require_clean
+  checkout_commit "$new"
+  echo "$new" > "$REF_FILE"
+  echo
+  ok "Pinned $REF_FILE to $(g log -1 --format='%h %s' "$new")"
+  info "Next steps (nothing below has been run):"
+  if grep -q '^REMOVED' "$TMP/out.txt"; then
+    echo "  - Packages were removed. Before rebuilding, uninstall their modules on every site that enables"
+    echo "    them (make site-drush SITE=<site> CMD=\"pmu -y <module>\"), or those sites break."
+  fi
+  echo "  - Rebuild the Lite image and every replica, then run the updates:"
+  echo "      docker compose build && docker compose up -d --wait"
+  echo "      make lite-drush CMD=\"updb -y\""
+  echo "      for s in \$(docker compose ps --services | sed -n 's/^drupal-//p'); do make site-drush SITE=\$s CMD=\"updb -y\"; done"
+  if [ -n "$old" ] && [ -n "$(g diff --name-only "$old" "$new" -- config)" ]; then
+    echo "  - config/ changed. It applies to the Lite dev site only (replicas keep their own config):"
+    echo "      make lite-drush CMD=\"config:import -y\""
+  fi
+  echo "  - Commit the pin: git add $REF_FILE && git commit -m \"Build islandora-lite-site $(g rev-parse --short "$new")\""
+}
+
+case "${1:-}" in
+  checkout) cmd_checkout ;;
+  update) cmd_update ;;
+  *) die "usage: $0 checkout|update" ;;
+esac

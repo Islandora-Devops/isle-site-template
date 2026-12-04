@@ -29,14 +29,14 @@ table in `LOCALIZE.md` §11 before debugging a replica.
 
 ```bash
 make help                       # all targets (upstream + lite-* + site-*)
-make lite-init && make lite-up  # .env from lite/env.sample, override symlink, site clone + lock overlay, secrets/certs, build, start
+make lite-init && make lite-up  # .env from lite/env.sample, override symlink, site clone at lite/site.ref, secrets/certs, build, start
 make build && make up           # after changing the Lite site tree or lite/drupal/
 make lite-drush CMD="status"    # drush in the Lite drupal container
 make lite-shell / lite-login / lite-hydrate / lite-status
 make lite-cantaloupe            # lite/cantaloupe/conf (prod Cantaloupe config) -> translate, test, recreate cantaloupe
 make lite-upstream-check        # must print nothing
-make lite-composer-update PKG="vendor/pkg"  # update lite/site/composer.lock in a throwaway container (then rebuild all images)
-make lite-lock-sync             # copy the built image's composer.lock back to lite/site/composer.lock
+make lite-site-update           # move the pin lite/site.ref to origin/3.x (or TO=<commit>) after checking its lock
+make lite-composer-update PKG="vendor/pkg"  # update composer.lock in the site clone (throwaway container); commit it in the site repo
 make lite-upstream-pull         # merge upstream main, list mirrored files that changed
 
 make sites                                   # replicas with enabled/running state
@@ -70,9 +70,10 @@ blazegraph, cantaloupe, fits (called directly by `media_fits`), traefik.
 **Lite image (`lite/drupal/`).** `FROM ${REPOSITORY}/drupal:${ISLANDORA_TAG}` (pinned in `.env`; a
 major isle-buildkit bump can change the PHP version, so detect it, never hardcode). Bakes the site tree
 from `lite/drupal/rootfs/var/www/drupal`, a git-ignored clone of `digitalutsc/islandora-lite-site`
-(branch `drupal-11`) made by `make lite-site`, which then copies `lite/site/composer.lock` (the complete
-320-package lock; the committed `drupal-11` lock lacks the `composer_site.json` packages) over it.
-`composer install` runs at build time with `use-github-api false` and `safe.directory '*'`. `settings.php`
+(branch `3.x`; `drupal-11` until it was merged into `3.x` on 2026-12-04) made by `make lite-site`, checked out at the commit pinned in `lite/site.ref`
+(`lite/bin/lite-site-pin`). That commit's `composer.lock` is installed exactly: `composer install` runs at
+build time with the merge plugin switched off (it would re-resolve the `composer_site.json` packages),
+`use-github-api false` and `safe.directory '*'`. `settings.php`
 includes `/etc/islandora/lite/settings.lite.php`, which overrides Solr/IIIF/FITS/Blazegraph/ffmpeg/memcache
 config from container env at runtime, so exported config can name other hosts or cores.
 First start: s6 `install.sh` (mirrors upstream's) runs `drush si --existing-config`, then
@@ -137,10 +138,10 @@ test-starts it; `site-up` recreates `cantaloupe` when it changed. `assess.sh` ap
   never on the host.
 - Replica images are built `FROM` the Lite image: after changing the Lite site or `lite/drupal/`, rebuild
   the replicas too (`make site-build SITE=x` or `site-deploy`).
-- The Lite image build does not install `lite/site/composer.lock` exactly: on a fresh `vendor/` the composer
-  merge plugin re-runs `composer update` for the `composer_site.json` packages, moving each to the newest
-  release its constraint allows. Run `make lite-lock-sync` after a build so the committed lock matches. After a
-  package update, run `drush updb -y` (or `cr`) on every site: library definitions are cached in each database.
+- The composer set lives in `islandora-lite-site` (lock included) at the commit in `lite/site.ref`; this repo
+  holds no composer files. Generate locks only with `make lite-composer-update` (the merge plugin must be
+  active, or the `composer_site.json` packages drop out of the lock). After a package update, run
+  `drush updb -y` (or `cr`) on every site: library definitions are cached in each database.
   Full procedure: `README.lite.md`, "Updating site packages".
 - Updating the site tree means rebuilding the image (`make build && make up`). Code is baked into images,
   not bind-mounted; the only exception is a replica's opt-in `SITE_DEV_MOUNTS` (themes/custom code only).

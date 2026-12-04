@@ -81,16 +81,23 @@ The first-start localization does not run again; `make site-finalize SITE=memory
 The shared Solr core also keeps its config: after changing `solr/conf/`, deploy, then
 `make site-solr-conf SITE=memory` swaps it into the existing core (then reindex with `search-api:index`).
 
-After a new release of a contrib or DSU module (one composer set for every site), update the
-lock and rebuild everything. The full steps and caveats are in `README.lite.md`, "Updating site packages":
+The composer set for every site comes from the `islandora-lite-site` commit pinned in
+`lite/site.ref`. After a new release of a contrib or DSU module, update the lock in the site repo,
+move the pin, and rebuild everything. The full steps and caveats are in `README.lite.md`,
+"Updating site packages":
 
 ```bash
+git -C lite/drupal/rootfs/var/www/drupal switch 3.x
 make lite-composer-update PKG="digitalutsc/advanced_search_tips"
-make lite-site && docker compose build && docker compose up -d --wait
+git -C lite/drupal/rootfs/var/www/drupal commit -am "Update advanced_search_tips" && git -C lite/drupal/rootfs/var/www/drupal push
+make lite-site-update                      # checks the lock, moves lite/site.ref to the new commit
+docker compose build && docker compose up -d --wait
 make lite-drush CMD="updb -y"
 for s in $(docker compose ps --services | sed -n 's/^drupal-//p'); do make site-drush SITE=$s CMD="updb -y"; done
-make lite-lock-sync
+git add lite/site.ref && git commit -m "Build islandora-lite-site <commit>"
 ```
+
+When someone else pushed to `islandora-lite-site`, start at `make lite-site-update`.
 
 Start over from the handover (destructive for this site only):
 
