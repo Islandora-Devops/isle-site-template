@@ -8,8 +8,20 @@ guide is `lite/sites/README.md`.
 ## 1. The stack (once)
 
 ```bash
+cp lite/env.sample .env
+# edit .env: set COMPOSE_PROJECT_NAME to a name no other checkout on this machine uses, e.g.
+#   COMPOSE_PROJECT_NAME=isle-site-dsu-32        (letters, digits, - and _; no dots)
 make lite-init && make lite-up
 ```
+
+**Set `COMPOSE_PROJECT_NAME` first.** `make lite-init` copies `lite/env.sample` to `.env` only when `.env` is
+missing, and the sample's name is `isle-lite`. Docker names the stack's containers, network and volumes after
+it, so a name another checkout already used (often `isle-lite` itself) makes this stack start on that
+checkout's volumes. Its database then has other passwords than the `secrets/` this checkout just
+generated: Drupal logs "Access denied for user 'drupal_default'", the site returns 500, and `make lite-up` ends
+with "Site failed to come online". To recover: `docker compose down` (**without** `-v`, which would delete the
+other checkout's data), set the name in `.env`, then `make lite-up`. List names already in use with
+`docker volume ls --format '{{.Label "com.docker.compose.project"}}' | sort -u`.
 
 ## 2. A new site
 
