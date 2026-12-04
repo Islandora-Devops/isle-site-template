@@ -64,7 +64,12 @@ services:
   # Production-site replicas (lite/sites/<site>/) share one Solr core like prod does.
   # The core directory lives on this volume; each site's drupal-<site> container mounts
   # it at the same path so search_api_solr can write the core config there.
+  # The image's default heap (SOLR_MEMORY=512m) is too small once every site is indexed
+  # into the shared core (2.1 GB, ~770k documents on 2026-12-04): indexing tamil ran Solr
+  # out of heap ("OutOfMemoryError: Java heap space") and it restarted mid-index.
   solr:
+    environment:
+      SOLR_MEMORY: 2g
     volumes:
       - type: volume
         source: solr-core-dsu_multisite
