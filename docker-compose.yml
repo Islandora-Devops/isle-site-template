@@ -216,6 +216,10 @@ services:
 
   init:
     entrypoint: /scripts/init-entrypoint.sh
+    environment:
+      DOMAIN: ${DOMAIN}
+      TLS_PROVIDER: ${TLS_PROVIDER:-self-managed}
+      URI_SCHEME: ${URI_SCHEME:-http}
     image: islandora/base:${ISLANDORA_TAG}
     networks:
       default:
@@ -313,7 +317,7 @@ services:
     healthcheck:
       start_period: 10s
       test: traefik healthcheck --ping
-    image: traefik:v3.7.13@sha256:f86a2cab1b5c649070c49f883c743dd32d8485a56e3368c5f93b9e91f1e91259
+    image: traefik:v3.7.16@sha256:22a759fb803abb5c3a7ba5d5a55a201c5fb0fc8993d5c72c47a89075e64f1953
     networks:
       default:
         aliases:
