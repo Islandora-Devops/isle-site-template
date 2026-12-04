@@ -1,0 +1,39 @@
+# Lite mirror of conf/traefik/00-tls.yml (upstream), mounted over it by docker-compose.lite.yml.
+# Only difference: the self-managed certificate is loaded whatever URI_SCHEME is, so https://*.islandora.io
+# keeps serving the mkcert certificate (make lite-certs) while the stack runs on http. Upstream loads it only
+# when URI_SCHEME=https. The http -> https redirect below still needs URI_SCHEME=https.
+# Port upstream changes to this file by hand (see CLAUDE.md, mirrored files).
+tls:
+{{- if (eq (env "TLS_PROVIDER") "self-managed") }}
+  certificates:
+    - certFile: /run/secrets/CERT_PUBLIC_KEY
+      keyFile: /run/secrets/CERT_PRIVATE_KEY
+{{- end }}
+  options:
+    default:
+      minVersion: VersionTLS12
+      cipherSuites:
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
+        - TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+
+{{- if (eq (env "URI_SCHEME") "https") }}
+http:
+  routers:
+    http-redirect:
+      entryPoints:
+        - http
+      rule: HostRegexp(`.*`)
+      middlewares:
+        - https-redirect
+      service: noop@internal
+      priority: 1
+
+  middlewares:
+    https-redirect:
+      redirectScheme:
+        scheme: https
+        permanent: true
+{{- end }}

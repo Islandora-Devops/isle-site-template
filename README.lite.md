@@ -16,6 +16,7 @@ repo) plus the files below. Production-site replicas on top of it are described 
 | `lite/bin/` | `lite-site` (all `site-*` operations), `lite-site-pin` (site clone at the pinned commit), `lite-certs`, `timeout` shim for macOS |
 | `lite/site-image/` | generic production-site image (FROM the Lite image) and its localize scripts |
 | `lite/intake/` | handover intake: dump normalization, `.ibd` recovery, Solr and Cantaloupe config adaptation, assess |
+| `lite/traefik/00-tls.yml` | mirror of upstream's `conf/traefik/00-tls.yml`, mounted over it: loads the self-managed (mkcert) certificate whatever `URI_SCHEME` is, so https keeps a trusted certificate on the http stack (upstream loads it only with `URI_SCHEME=https`) |
 | `lite/cantaloupe/` | the stack's Cantaloupe config: your copy of production's in `conf/`, generated `stage/` (both git-ignored; see its README) |
 | `lite/sites/` | one local working folder per production site, made by `make site-add` (ignored here except `_template/` and `README.md`) |
 | `LOCALIZE.md` | design, runbook and troubleshooting for the production-site replicas |
@@ -131,9 +132,9 @@ make lite-upstream-check   # must print nothing: no upstream file is modified
 make lite-upstream-pull    # fetch + merge upstream main, lists mirrored files that changed
 ```
 
-Then port changes by hand from `sample.env`, `docker-compose.yml`, `drupal/Dockerfile`
-and `drupal/rootfs/etc/s6-overlay/` into their `lite/` mirrors (`lite/env.sample`,
-`docker-compose.lite.yml`, `lite/drupal/Dockerfile`, `lite/drupal/rootfs/etc/s6-overlay/`).
+Then port changes by hand from `sample.env`, `docker-compose.yml`, `drupal/Dockerfile`,
+`drupal/rootfs/etc/s6-overlay/` and `conf/traefik/00-tls.yml` into their `lite/` mirrors (`lite/env.sample`,
+`docker-compose.lite.yml`, `lite/drupal/Dockerfile`, `lite/drupal/rootfs/etc/s6-overlay/`, `lite/traefik/00-tls.yml`).
 The site-image and intake code depend only on the Lite image and the isle-buildkit helpers
 (`/etc/islandora/utilities.sh`, `execute-sql-file.sh`).
 

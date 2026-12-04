@@ -107,7 +107,7 @@ lite-upstream-pull: ## Lite: merge $(LITE_UPSTREAM_REMOTE)/main, then list mirro
 	git merge --no-edit $(LITE_UPSTREAM_REMOTE)/$(LITE_UPSTREAM_BRANCH)
 	echo ""
 	echo "Upstream files mirrored by Lite that changed in this pull (port by hand, see README.lite.md):"
-	git diff --stat ORIG_HEAD HEAD -- sample.env docker-compose.yml drupal/Dockerfile drupal/rootfs/etc || true
+	git diff --stat ORIG_HEAD HEAD -- sample.env docker-compose.yml drupal/Dockerfile drupal/rootfs/etc conf/traefik/00-tls.yml || true
 
 # ---------------------------------------------------------------------------------------
 # Production-site replicas: lite/sites/<site>/ (local working folders). See LOCALIZE.md and

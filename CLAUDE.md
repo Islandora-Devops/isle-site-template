@@ -17,7 +17,8 @@ nothing. Upstream's `Makefile`, `docker-compose.yml`, `sample.env`, `drupal/` (t
 site, **not** used by Lite) and `scripts/` stay as shipped. When upstream changes one of the mirrored files,
 port the change by hand into its `lite/` mirror (`sample.env` → `lite/env.sample`, `docker-compose.yml` →
 `docker-compose.lite.yml`, `drupal/Dockerfile` → `lite/drupal/Dockerfile`, `drupal/rootfs/etc/s6-overlay/` →
-`lite/drupal/rootfs/etc/s6-overlay/`).
+`lite/drupal/rootfs/etc/s6-overlay/`, `conf/traefik/00-tls.yml` → `lite/traefik/00-tls.yml`, which Lite mounts over
+upstream's so the mkcert certificate is served on https while the stack runs on http).
 
 Docs: `README.lite.md` (the stack), `LOCALIZE.md` (replica design, first-start steps, troubleshooting
 table of every failure met so far, history), `QUICKSTART.md` (copy-paste per-site steps),

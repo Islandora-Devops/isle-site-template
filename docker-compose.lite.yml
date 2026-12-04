@@ -67,6 +67,13 @@ services:
   # The image's default heap (SOLR_MEMORY=512m) is too small once every site is indexed
   # into the shared core (2.1 GB, ~770k documents on 2026-12-04): indexing tamil ran Solr
   # out of heap ("OutOfMemoryError: Java heap space") and it restarted mid-index.
+  # Upstream's conf/traefik/00-tls.yml loads the self-managed certificate only when URI_SCHEME=https;
+  # Lite runs on http with https as an extra, so mount the Lite mirror that always loads it
+  # (lite/traefik/00-tls.yml; port upstream changes to it by hand).
+  traefik:
+    volumes:
+      - ./lite/traefik/00-tls.yml:/etc/traefik/dynamic/00-tls.yml:ro
+
   solr:
     environment:
       SOLR_MEMORY: 2g
